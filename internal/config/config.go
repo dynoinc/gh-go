@@ -2,10 +2,8 @@ package config
 
 import (
 	"errors"
-	"io/fs"
 	"time"
 
-	"github.com/joho/godotenv"
 	"github.com/kelseyhightower/envconfig"
 )
 
@@ -15,13 +13,8 @@ type Config struct {
 	DrainTimeout time.Duration `envconfig:"DRAIN_TIMEOUT" default:"10s"`
 }
 
-// Load loads configuration from environment variables and .env file
+// Load reads configuration from the process environment.
 func Load() (*Config, error) {
-	// Load .env file if it exists, but don't fail if it doesn't
-	if err := godotenv.Load(); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
-	}
-
 	var config Config
 	if err := envconfig.Process("", &config); err != nil {
 		return nil, err

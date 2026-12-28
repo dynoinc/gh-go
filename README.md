@@ -7,6 +7,7 @@ go run ./cmd/frontend
 ```
 
 The server listens on port `5051`. Set `PORT` to change it. Logs go to stdout as JSON.
-[.env.example](.env.example) lists shutdown and telemetry settings.
+On shutdown the server stays open for 15s, then drains for up to `DRAIN_TIMEOUT` (default `10s`).
+Set `OTEL_EXPORTER_OTLP_ENDPOINT` to export traces and metrics over gRPC.
 
 See [Contributing](CONTRIBUTING.md) for tests and code generation.
