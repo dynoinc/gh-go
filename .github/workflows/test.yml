@@ -52,3 +52,23 @@ jobs:
             git diff
             exit 1
           fi
+
+  docker:
+    name: Docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v6
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: localhost/frontend
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Verify frontend entrypoint
+        run: docker run --rm --network none localhost/frontend -version
