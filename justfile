@@ -1,8 +1,9 @@
 gen:
-        go tool buf generate proto
-        find . -name sqlc.yaml | xargs go tool sqlc generate -f
-        go tool goimports -local github.com/dynoinc/gh-go -w .
+        go tool -modfile=tools/go.mod buf generate proto
+        find . -name sqlc.yaml -print0 | xargs -0 -n 1 go tool -modfile=tools/go.mod sqlc generate -f
+        go tool -modfile=tools/go.mod goimports -local github.com/dynoinc/gh-go -w .
         go mod tidy
+        go -C tools mod tidy
 
 lint: gen _checks
 
@@ -11,8 +12,8 @@ lint: gen _checks
 _checks: _proto _fix _vet _staticcheck _vuln _golangci
 
 _proto:
-        go tool buf lint proto
-        go tool buf breaking proto --against '.git#branch=origin/main,subdir=proto'
+        go tool -modfile=tools/go.mod buf lint proto
+        go tool -modfile=tools/go.mod buf breaking proto --against '.git#branch=origin/main,subdir=proto'
 
 _fix:
         go fix -diff ./...
@@ -21,13 +22,13 @@ _vet:
         go vet ./...
 
 _staticcheck:
-        go tool staticcheck ./...
+        go tool -modfile=tools/go.mod staticcheck ./...
 
 _vuln:
-        go tool govulncheck ./...
+        go tool -modfile=tools/go.mod govulncheck ./...
 
 _golangci:
-        go tool golangci-lint run ./...
+        go tool -modfile=tools/go.mod golangci-lint run ./...
 
 test: lint
         go test -race -shuffle=on ./...
