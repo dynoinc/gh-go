@@ -23,6 +23,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install Go
+        id: go
         uses: actions/setup-go@v6
         with:
           go-version-file: 'go.mod'
@@ -55,6 +56,10 @@ jobs:
 
       - name: Install just
         uses: extractions/setup-just@v4
+
+      - name: Compile dependencies before parallel checks
+        if: steps.go.outputs.cache-hit != 'true'
+        run: go build ./...
 
       - name: Run tests
         run: just tool_bin="$RUNNER_TEMP/bin" test
