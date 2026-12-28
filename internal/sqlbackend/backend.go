@@ -26,7 +26,9 @@ func New(ctx context.Context) (Backend, error) {
 		return nil, err
 	}
 
-	// Apply migrations to set up the database schema
+	// Each SQLite :memory: connection has its own schema and data.
+	db.SetMaxOpenConns(1)
+
 	if err := runMigrations(db); err != nil {
 		return nil, err
 	}
