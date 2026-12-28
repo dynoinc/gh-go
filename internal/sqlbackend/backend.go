@@ -3,6 +3,7 @@ package sqlbackend
 import (
 	"context"
 	"database/sql"
+	"log/slog"
 
 	_ "modernc.org/sqlite"
 
@@ -12,31 +13,34 @@ import (
 type Backend interface {
 	Put(ctx context.Context, key int64, value string) error
 	Get(ctx context.Context, key int64) (string, error)
-	Close(ctx context.Context) error
 }
 
 type sqliteBackend struct {
-	db *sql.DB
-	q  *sqlgen.Queries
+	q *sqlgen.Queries
 }
 
-func New(ctx context.Context) (Backend, error) {
+// New returns an in-memory backend and a cleanup function for its owner.
+func New(ctx context.Context) (Backend, func(), error) {
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+
+	cleanup := func() {
+		if err := db.Close(); err != nil {
+			slog.Error("close backend", "error", err)
+		}
 	}
 
 	// Each SQLite :memory: connection has its own schema and data.
 	db.SetMaxOpenConns(1)
 
 	if err := runMigrations(db); err != nil {
-		return nil, err
+		cleanup()
+		return nil, nil, err
 	}
 
-	return &sqliteBackend{
-		db: db,
-		q:  sqlgen.New(db),
-	}, nil
+	return &sqliteBackend{q: sqlgen.New(db)}, cleanup, nil
 }
 
 func (s *sqliteBackend) Put(ctx context.Context, key int64, value string) error {
@@ -53,8 +57,4 @@ func (s *sqliteBackend) Get(ctx context.Context, key int64) (string, error) {
 		return "", err
 	}
 	return get.Value, nil
-}
-
-func (s *sqliteBackend) Close(context.Context) error {
-	return s.db.Close()
 }

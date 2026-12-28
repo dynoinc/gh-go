@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/logging"
 	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/recovery"
@@ -25,6 +26,11 @@ import (
 	frontendpb "github.com/dynoinc/gh-go/proto/frontend/v1"
 )
 
+const (
+	lameDuckDuration         = 15 * time.Second
+	telemetryShutdownTimeout = 3 * time.Second
+)
+
 // ServerOption configures the server.
 type ServerOption func(*serverConfig)
 
@@ -40,9 +46,42 @@ func WithNoopTelemetry() ServerOption {
 	}
 }
 
+type Server struct {
+	*grpc.Server
+	health *health.Server
+}
+
+// Shutdown withdraws readiness before draining RPCs. The timeout starts
+// after the lame duck period so clients have time to update their routes.
+func (s *Server) Shutdown(drainTimeout time.Duration) {
+	s.health.Shutdown()
+
+	slog.Info("entering lame duck mode", "duration", lameDuckDuration)
+	time.Sleep(lameDuckDuration)
+
+	slog.Info("draining gRPC server", "timeout", drainTimeout)
+
+	// Either stop can finish first. Let both signal without blocking.
+	stopped := make(chan struct{}, 2)
+
+	timer := time.AfterFunc(drainTimeout, func() {
+		slog.Warn("drain timed out, closing connections")
+		s.Stop()
+		stopped <- struct{}{}
+	})
+	defer timer.Stop()
+
+	go func() {
+		s.GracefulStop()
+		stopped <- struct{}{}
+	}()
+
+	<-stopped
+}
+
 // NewServer creates a new gRPC server with health checks, reflection, and OpenTelemetry instrumentation.
 // The returned cleanup function must be called during shutdown to flush telemetry exporters.
-func NewServer(ctx context.Context, backend sqlbackend.Backend, opts ...ServerOption) (*grpc.Server, func(), error) {
+func NewServer(ctx context.Context, backend sqlbackend.Backend, opts ...ServerOption) (*Server, func(), error) {
 	cfg := &serverConfig{}
 	for _, opt := range opts {
 		opt(cfg)
@@ -82,7 +121,7 @@ func NewServer(ctx context.Context, backend sqlbackend.Backend, opts ...ServerOp
 	// Register reflection service
 	reflection.Register(server)
 
-	return server, cleanup, nil
+	return &Server{Server: server, health: healthServer}, cleanup, nil
 }
 
 func setupOTLP(ctx context.Context) (func(), error) {
@@ -124,11 +163,24 @@ func setupOTLP(ctx context.Context) (func(), error) {
 	))
 
 	return func() {
-		if err := tracerProvider.Shutdown(context.Background()); err != nil {
-			slog.Error("failed to shutdown trace provider", "error", err)
-		}
-		if err := meterProvider.Shutdown(context.Background()); err != nil {
-			slog.Error("failed to shutdown metric provider", "error", err)
+		ctx, cancel := context.WithTimeout(context.Background(), telemetryShutdownTimeout)
+
+		go func() {
+			defer cancel()
+
+			if err := tracerProvider.Shutdown(ctx); err != nil {
+				slog.Error("failed to shut down trace provider", "error", err)
+			}
+
+			if err := meterProvider.Shutdown(ctx); err != nil {
+				slog.Error("failed to shut down metric provider", "error", err)
+			}
+		}()
+
+		<-ctx.Done()
+
+		if ctx.Err() == context.DeadlineExceeded {
+			slog.Warn("telemetry shutdown timed out")
 		}
 	}, nil
 }

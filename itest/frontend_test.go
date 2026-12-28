@@ -27,8 +27,14 @@ func (m *mockBackend) Get(ctx context.Context, key int64) (string, error) {
 	return "", errors.New("mock database error on Get")
 }
 
-func (m *mockBackend) Close(context.Context) error {
-	return nil
+func newTestBackend(t *testing.T) sqlbackend.Backend {
+	t.Helper()
+
+	backend, cleanup, err := sqlbackend.New(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(cleanup)
+
+	return backend
 }
 
 // setupTestServer creates a gRPC test server with the given backend
@@ -60,7 +66,6 @@ func setupTestServer(t *testing.T, backend sqlbackend.Backend) (*client.Client, 
 	cleanup := func() {
 		c.Close()
 		s.Stop()
-		require.NoError(t, backend.Close(t.Context()))
 		otelCleanup()
 	}
 
@@ -68,16 +73,13 @@ func setupTestServer(t *testing.T, backend sqlbackend.Backend) (*client.Client, 
 }
 
 func TestBasic(t *testing.T) {
-	backend, err := sqlbackend.New(t.Context())
-	require.NoError(t, err)
-
-	c, cleanup := setupTestServer(t, backend)
+	c, cleanup := setupTestServer(t, newTestBackend(t))
 	defer cleanup()
 
 	key, value := int64(1), "value"
 
 	// First Get should fail since key doesn't exist yet
-	_, err = c.Get(t.Context(), key)
+	_, err := c.Get(t.Context(), key)
 	require.Error(t, err)
 
 	// Put the key-value pair
@@ -91,16 +93,13 @@ func TestBasic(t *testing.T) {
 }
 
 func TestKeyOverwrite(t *testing.T) {
-	backend, err := sqlbackend.New(t.Context())
-	require.NoError(t, err)
-
-	c, cleanup := setupTestServer(t, backend)
+	c, cleanup := setupTestServer(t, newTestBackend(t))
 	defer cleanup()
 
 	key := int64(42)
 
 	// Put initial value
-	err = c.Put(t.Context(), key, "first")
+	err := c.Put(t.Context(), key, "first")
 	require.NoError(t, err)
 
 	// Verify initial value
@@ -136,14 +135,11 @@ func TestErrorHandling(t *testing.T) {
 }
 
 func TestGetStatusCodes(t *testing.T) {
-	backend, err := sqlbackend.New(t.Context())
-	require.NoError(t, err)
-
-	c, cleanup := setupTestServer(t, backend)
+	c, cleanup := setupTestServer(t, newTestBackend(t))
 	defer cleanup()
 
 	// Test NotFound status code for non-existent key
-	_, err = c.Get(t.Context(), int64(999))
+	_, err := c.Get(t.Context(), int64(999))
 	require.Error(t, err)
 
 	st, ok := status.FromError(err)

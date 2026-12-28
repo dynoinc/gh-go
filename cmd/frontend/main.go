@@ -11,7 +11,6 @@ import (
 	"syscall"
 
 	"github.com/earthboundkid/versioninfo/v2"
-	"golang.org/x/sync/errgroup"
 
 	"github.com/dynoinc/gh-go/internal/config"
 	"github.com/dynoinc/gh-go/internal/frontend"
@@ -22,76 +21,52 @@ func main() {
 	versioninfo.AddFlag(flag.CommandLine)
 	flag.Parse()
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	if err := run(); err != nil {
+		slog.Error("frontend failed", "error", err)
+		os.Exit(1)
+	}
+}
 
-	// Load configuration from environment variables
+func run() error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	cfg, err := config.Load()
 	if err != nil {
-		slog.Error("failed to load config", "error", err)
-		os.Exit(1)
+		return fmt.Errorf("load config: %w", err)
 	}
 
-	backend, err := sqlbackend.New(ctx)
+	backend, cleanupBackend, err := sqlbackend.New(ctx)
 	if err != nil {
-		slog.Error("failed to create backend", "error", err)
-		os.Exit(1)
+		return fmt.Errorf("create backend: %w", err)
 	}
+	defer cleanupBackend()
 
-	// Create gRPC server with OpenTelemetry instrumentation (enabled by default)
-	server, otelCleanup, err := frontend.NewServer(ctx, backend)
+	server, cleanupServer, err := frontend.NewServer(ctx, backend)
 	if err != nil {
-		slog.Error("failed to create gRPC server", "error", err)
-		os.Exit(1)
+		return fmt.Errorf("create server: %w", err)
 	}
-	slog.Info("created gRPC server with OpenTelemetry instrumentation")
+	defer cleanupServer()
 
-	// Listen on TCP port
 	lis, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.Port))
 	if err != nil {
-		slog.Error("failed to listen", "error", err)
-		os.Exit(1)
+		return err
 	}
 
-	// Create errgroup for coordinating goroutines
-	g, ctx := errgroup.WithContext(ctx)
+	slog.Info("starting gRPC server", "address", lis.Addr())
 
-	// Start server in a goroutine
-	g.Go(func() error {
-		slog.Info("starting gRPC server", "port", cfg.Port)
-		return server.Serve(lis)
-	})
+	served := make(chan error, 1)
+	go func() { served <- server.Serve(lis) }()
 
-	// Start signal handler in a separate goroutine
-	g.Go(func() error {
-		quit := make(chan os.Signal, 1)
-		signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-
-		select {
-		case <-quit:
-			slog.Info("received shutdown signal")
-			server.GracefulStop() // Stop the server immediately
-			cancel()              // Cancel the context to signal other goroutines
-		case <-ctx.Done():
-			// Context was cancelled by another goroutine (e.g., server error)
-			slog.Info("context cancelled, shutting down signal handler")
-		}
-
-		return nil
-	})
-
-	// Wait for either goroutine to complete or context to be cancelled
-	if err := g.Wait(); err != nil {
-		slog.Error("goroutine error", "error", err)
+	select {
+	case err := <-served:
+		server.Stop()
+		return err
+	case <-ctx.Done():
+		stop() // Restore default signal handling for a second interrupt.
 	}
 
-	slog.Info("shutting down gRPC server...")
+	server.Shutdown(cfg.DrainTimeout)
 
-	otelCleanup()
-
-	slog.Info("gRPC server stopped")
-
-	if err := backend.Close(context.Background()); err != nil {
-		slog.Error("failed to close backend", "error", err)
-	}
+	return <-served
 }
