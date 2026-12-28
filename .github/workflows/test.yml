@@ -62,7 +62,7 @@ jobs:
         run: go build ./...
 
       - name: Run tests
-        run: just tool_bin="$RUNNER_TEMP/bin" test
+        run: just --time tool_bin="$RUNNER_TEMP/bin" test
 
       - name: Check for uncommitted changes
         run: |
