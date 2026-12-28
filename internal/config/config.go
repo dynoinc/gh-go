@@ -2,7 +2,7 @@ package config
 
 import (
 	"errors"
-	"os"
+	"io/fs"
 	"time"
 
 	"github.com/joho/godotenv"
@@ -18,7 +18,7 @@ type Config struct {
 // Load loads configuration from environment variables and .env file
 func Load() (*Config, error) {
 	// Load .env file if it exists, but don't fail if it doesn't
-	if err := godotenv.Load(); err != nil && !os.IsNotExist(err) {
+	if err := godotenv.Load(); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
 

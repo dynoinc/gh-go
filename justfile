@@ -4,16 +4,30 @@ gen:
         go tool goimports -local github.com/dynoinc/gh-go -w .
         go mod tidy
 
-lint: gen
+lint: gen _checks
+
+# Run read-only checks concurrently once generation is complete.
+[parallel]
+_checks: _proto _vet _staticcheck _vuln _golangci
+
+_proto:
         go tool buf lint proto
         go tool buf breaking proto --against '.git#branch=origin/main,subdir=proto'
+
+_vet:
         go vet ./...
+
+_staticcheck:
         go tool staticcheck ./...
+
+_vuln:
         go tool govulncheck ./...
+
+_golangci:
         go tool golangci-lint run ./...
 
 test: lint
         go test ./...
 
-docker: 
+docker:
         docker build -t localhost/frontend .

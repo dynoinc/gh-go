@@ -27,7 +27,7 @@ func (m *mockBackend) Get(ctx context.Context, key int64) (string, error) {
 	return "", errors.New("mock database error on Get")
 }
 
-func newTestBackend(t *testing.T) sqlbackend.Backend {
+func newTestBackend(t *testing.T) frontend.Backend {
 	t.Helper()
 
 	backend, cleanup, err := sqlbackend.New(t.Context())
@@ -38,11 +38,14 @@ func newTestBackend(t *testing.T) sqlbackend.Backend {
 }
 
 // setupTestServer creates a gRPC test server with the given backend
-func setupTestServer(t *testing.T, backend sqlbackend.Backend) (*client.Client, func()) {
+func setupTestServer(t *testing.T, backend frontend.Backend) *client.Client {
+	t.Helper()
+
 	// Create in-memory gRPC server using bufconn
 	lis := bufconn.Listen(1024 * 1024)
 
 	s := frontend.NewServer(backend)
+	t.Cleanup(s.Stop)
 
 	// Start server in background
 	go func() {
@@ -60,18 +63,13 @@ func setupTestServer(t *testing.T, backend sqlbackend.Backend) (*client.Client, 
 	)
 	require.NoError(t, err)
 
-	// Return cleanup function
-	cleanup := func() {
-		c.Close()
-		s.Stop()
-	}
+	t.Cleanup(func() { require.NoError(t, c.Close()) })
 
-	return c, cleanup
+	return c
 }
 
 func TestBasic(t *testing.T) {
-	c, cleanup := setupTestServer(t, newTestBackend(t))
-	defer cleanup()
+	c := setupTestServer(t, newTestBackend(t))
 
 	key, value := int64(1), "value"
 
@@ -90,8 +88,7 @@ func TestBasic(t *testing.T) {
 }
 
 func TestKeyOverwrite(t *testing.T) {
-	c, cleanup := setupTestServer(t, newTestBackend(t))
-	defer cleanup()
+	c := setupTestServer(t, newTestBackend(t))
 
 	key := int64(42)
 
@@ -117,8 +114,7 @@ func TestKeyOverwrite(t *testing.T) {
 func TestErrorHandling(t *testing.T) {
 	// Use mock backend that always returns errors
 	backend := &mockBackend{}
-	c, cleanup := setupTestServer(t, backend)
-	defer cleanup()
+	c := setupTestServer(t, backend)
 
 	key, value := int64(1), "test-value"
 
@@ -132,8 +128,7 @@ func TestErrorHandling(t *testing.T) {
 }
 
 func TestGetStatusCodes(t *testing.T) {
-	c, cleanup := setupTestServer(t, newTestBackend(t))
-	defer cleanup()
+	c := setupTestServer(t, newTestBackend(t))
 
 	// Test NotFound status code for non-existent key
 	_, err := c.Get(t.Context(), int64(999))
@@ -145,8 +140,7 @@ func TestGetStatusCodes(t *testing.T) {
 
 	// Test Internal status code for backend errors
 	mockBackend := &mockBackend{}
-	c2, cleanup2 := setupTestServer(t, mockBackend)
-	defer cleanup2()
+	c2 := setupTestServer(t, mockBackend)
 
 	_, err = c2.Get(t.Context(), int64(1))
 	require.Error(t, err)

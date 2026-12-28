@@ -8,17 +8,22 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/dynoinc/gh-go/internal/sqlbackend"
 	frontendpb "github.com/dynoinc/gh-go/proto/frontend/v1"
 )
+
+// Backend provides the key-value operations used by the frontend.
+type Backend interface {
+	Put(ctx context.Context, key int64, value string) error
+	Get(ctx context.Context, key int64) (string, error)
+}
 
 type handler struct {
 	frontendpb.UnimplementedFrontendServiceServer
 
-	backend sqlbackend.Backend
+	backend Backend
 }
 
-func New(backend sqlbackend.Backend) frontendpb.FrontendServiceServer {
+func New(backend Backend) frontendpb.FrontendServiceServer {
 	return &handler{backend: backend}
 }
 

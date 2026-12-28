@@ -14,7 +14,6 @@ import (
 
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 
-	"github.com/dynoinc/gh-go/internal/sqlbackend"
 	frontendpb "github.com/dynoinc/gh-go/proto/frontend/v1"
 )
 
@@ -54,7 +53,7 @@ func (s *Server) Shutdown(drainTimeout time.Duration) {
 }
 
 // NewServer creates a gRPC server with health checks, reflection and instrumentation.
-func NewServer(backend sqlbackend.Backend) *Server {
+func NewServer(backend Backend) *Server {
 	logger := logging.LoggerFunc(logRPC)
 	events := logging.WithLogOnEvents(logging.FinishCall)
 

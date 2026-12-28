@@ -27,6 +27,15 @@ jobs:
         with:
           go-version-file: 'go.mod'
 
+      - name: Cache analysis results
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/staticcheck
+            ~/.cache/golangci-lint
+          key: analysis-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: analysis-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Install just
         uses: extractions/setup-just@v4
 

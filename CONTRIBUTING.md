@@ -99,9 +99,8 @@ gh-go is a key-value store service with a gRPC API. It follows a clean architect
 
 2. Backend Storage (`internal/sqlbackend/`)
    - In-memory SQLite database
-   - `Backend` interface with `Put` and `Get`
-   - `sqliteBackend` uses `sqlc`-generated queries
-   - Migrations via `golang-migrate`, embedded with `go:embed`
+   - `sqlbackend.Backend` implements the `frontend.Backend` interface using `sqlc`-generated queries
+   - Migrations embedded with `go:embed` run on startup
 
 3. API Definition (`proto/frontend/v1/service.proto`)
    - Message formats and RPC methods for gRPC
@@ -125,7 +124,7 @@ gh-go is a key-value store service with a gRPC API. It follows a clean architect
 
 ## Testing
 
-Integration tests in `itest/frontend_test.go` cover end-to-end functionality and error handling. Unit tests in `internal/frontend/server_test.go` validate logging behavior of the interceptor.
+Integration tests in `itest/frontend_test.go` cover end-to-end functionality and error handling. The shutdown test in `internal/frontend/server_test.go` uses `testing/synctest` to check readiness and the lame duck period with virtual time.
 
 ## Code Generation
 
