@@ -1,9 +1,13 @@
+# CI can reuse the binaries built from tools/go.mod.
+tool_bin := ''
+tool := if tool_bin == '' { 'go tool -modfile=tools/go.mod ' } else { tool_bin + '/' }
+
 gen:
-        go tool -modfile=tools/go.mod buf generate proto
-        find . -name sqlc.yaml -print0 | xargs -0 -n 1 go tool -modfile=tools/go.mod sqlc generate -f
-        go tool -modfile=tools/go.mod goimports -local github.com/dynoinc/gh-go -w .
+        {{tool}}buf generate proto
+        find . -name sqlc.yaml -print0 | xargs -0 -n 1 {{tool}}sqlc generate -f
+        {{tool}}goimports -local github.com/dynoinc/gh-go -w .
         go mod tidy
-        go -C tools mod tidy
+        if [ -z '{{tool_bin}}' ]; then go -C tools mod tidy; fi
 
 lint: gen _checks
 
@@ -12,8 +16,8 @@ lint: gen _checks
 _checks: _proto _fix _vet _staticcheck _vuln _golangci
 
 _proto:
-        go tool -modfile=tools/go.mod buf lint proto
-        go tool -modfile=tools/go.mod buf breaking proto --against '.git#branch=origin/main,subdir=proto'
+        {{tool}}buf lint proto
+        {{tool}}buf breaking proto --against '.git#branch=origin/main,subdir=proto'
 
 _fix:
         go fix -diff ./...
@@ -22,15 +26,20 @@ _vet:
         go vet ./...
 
 _staticcheck:
-        go tool -modfile=tools/go.mod staticcheck ./...
+        {{tool}}staticcheck ./...
 
 _vuln:
-        go tool -modfile=tools/go.mod govulncheck ./...
+        {{tool}}govulncheck ./...
 
 _golangci:
-        go tool -modfile=tools/go.mod golangci-lint run ./...
+        {{tool}}golangci-lint run ./...
 
-test: lint
+[parallel]
+_test: _checks _race
+
+test: gen _test
+
+_race:
         go test -race -shuffle=on ./...
 
 docker:

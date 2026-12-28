@@ -26,9 +26,23 @@ jobs:
         uses: actions/setup-go@v6
         with:
           go-version-file: 'go.mod'
-          cache-dependency-path: |
-            go.sum
-            tools/go.sum
+          cache-dependency-path: go.sum
+
+      - name: Cache compiled tools
+        id: tools
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/bin
+          key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'tools/**') }}
+
+      - name: Check and build tools
+        if: steps.tools.outputs.cache-hit != 'true'
+        env:
+          GOCACHE: ${{ runner.temp }}/tool-build
+          GOMODCACHE: ${{ runner.temp }}/tool-mod
+        run: |
+          go -C tools mod tidy -diff
+          go build -C tools -ldflags="-s -w" -o "$RUNNER_TEMP/bin/" tool
 
       - name: Cache analysis results
         uses: actions/cache@v6
@@ -43,7 +57,7 @@ jobs:
         uses: extractions/setup-just@v4
 
       - name: Run tests
-        run: just test
+        run: just tool_bin="$RUNNER_TEMP/bin" test
 
       - name: Check for uncommitted changes
         run: |
