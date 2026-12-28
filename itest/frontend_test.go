@@ -3,6 +3,7 @@ package itest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"testing"
 
@@ -16,15 +17,16 @@ import (
 	"github.com/dynoinc/gh-go/internal/sqlbackend"
 )
 
-// mockBackend implements the Backend interface but always returns errors
-type mockBackend struct{}
-
-func (m *mockBackend) Put(ctx context.Context, key int64, value string) error {
-	return errors.New("mock database error on Put")
+type mockBackend struct {
+	err error
 }
 
-func (m *mockBackend) Get(ctx context.Context, key int64) (string, error) {
-	return "", errors.New("mock database error on Get")
+func (m mockBackend) Put(context.Context, int64, string) error {
+	return m.err
+}
+
+func (m mockBackend) Get(context.Context, int64) (string, error) {
+	return "", m.err
 }
 
 func newTestBackend(t *testing.T) frontend.Backend {
@@ -75,7 +77,8 @@ func TestBasic(t *testing.T) {
 
 	// First Get should fail since key doesn't exist yet
 	_, err := c.Get(t.Context(), key)
-	require.Error(t, err)
+	require.Equal(t, codes.NotFound, status.Code(err))
+	require.Equal(t, "key not found", status.Convert(err).Message())
 
 	// Put the key-value pair
 	err = c.Put(t.Context(), key, value)
@@ -111,41 +114,26 @@ func TestKeyOverwrite(t *testing.T) {
 	require.Equal(t, "second", getResp)
 }
 
-func TestErrorHandling(t *testing.T) {
-	// Use mock backend that always returns errors
-	backend := &mockBackend{}
-	c := setupTestServer(t, backend)
+func TestBackendErrors(t *testing.T) {
+	for _, tc := range []struct {
+		err     error
+		code    codes.Code
+		message string
+	}{
+		{errors.New("private database error"), codes.Internal, "internal server error"},
+		{fmt.Errorf("private details: %w", context.Canceled), codes.Canceled, "context canceled"},
+		{fmt.Errorf("private details: %w", context.DeadlineExceeded), codes.DeadlineExceeded, "context deadline exceeded"},
+	} {
+		t.Run(tc.code.String(), func(t *testing.T) {
+			c := setupTestServer(t, mockBackend{err: tc.err})
 
-	key, value := int64(1), "test-value"
+			putErr := c.Put(t.Context(), 1, "value")
+			_, getErr := c.Get(t.Context(), 1)
 
-	// Test Put error propagation
-	err := c.Put(t.Context(), key, value)
-	require.Error(t, err)
-
-	// Test Get error propagation
-	_, err = c.Get(t.Context(), key)
-	require.Error(t, err)
-}
-
-func TestGetStatusCodes(t *testing.T) {
-	c := setupTestServer(t, newTestBackend(t))
-
-	// Test NotFound status code for non-existent key
-	_, err := c.Get(t.Context(), int64(999))
-	require.Error(t, err)
-
-	st, ok := status.FromError(err)
-	require.True(t, ok, "expected gRPC status error")
-	require.Equal(t, codes.NotFound, st.Code(), "expected NotFound status code")
-
-	// Test Internal status code for backend errors
-	mockBackend := &mockBackend{}
-	c2 := setupTestServer(t, mockBackend)
-
-	_, err = c2.Get(t.Context(), int64(1))
-	require.Error(t, err)
-
-	st, ok = status.FromError(err)
-	require.True(t, ok, "expected gRPC status error")
-	require.Equal(t, codes.Internal, st.Code(), "expected Internal status code")
+			for _, err := range []error{putErr, getErr} {
+				require.Equal(t, tc.code, status.Code(err))
+				require.Equal(t, tc.message, status.Convert(err).Message())
+			}
+		})
+	}
 }

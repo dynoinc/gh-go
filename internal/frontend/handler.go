@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 
+	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/logging"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -32,7 +33,7 @@ func (h *handler) Put(
 	req *frontendpb.PutRequest,
 ) (*frontendpb.PutResponse, error) {
 	if err := h.backend.Put(ctx, req.GetKey(), req.GetValue()); err != nil {
-		return nil, status.Error(codes.Internal, err.Error())
+		return nil, backendError(ctx, err)
 	}
 
 	return &frontendpb.PutResponse{}, nil
@@ -45,10 +46,24 @@ func (h *handler) Get(
 	value, err := h.backend.Get(ctx, req.GetKey())
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, status.Error(codes.NotFound, err.Error())
+			return nil, status.Error(codes.NotFound, "key not found")
 		}
-		return nil, status.Error(codes.Internal, err.Error())
+
+		return nil, backendError(ctx, err)
 	}
 
 	return frontendpb.GetResponse_builder{Value: value}.Build(), nil
+}
+
+func backendError(ctx context.Context, err error) error {
+	switch {
+	case errors.Is(err, context.Canceled):
+		return status.FromContextError(context.Canceled).Err()
+	case errors.Is(err, context.DeadlineExceeded):
+		return status.FromContextError(context.DeadlineExceeded).Err()
+	}
+
+	logging.AddFields(ctx, logging.Fields{"backend.error", err.Error()})
+
+	return status.Error(codes.Internal, "internal server error")
 }
