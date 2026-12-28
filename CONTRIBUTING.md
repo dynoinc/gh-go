@@ -39,7 +39,10 @@ go tool buf lint proto
 # Check for breaking changes in Protocol Buffers
 go tool buf breaking proto --against '.git#branch=main,subdir=proto'
 
-# Apply automatic fixes
+# Check for Go fixes without editing files (also runs in just lint and just test)
+go fix -diff ./...
+
+# Apply the suggested fixes
 go fix ./...
 
 # Run Go's built-in static analysis
