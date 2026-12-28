@@ -8,9 +8,8 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"syscall"
-
-	"github.com/earthboundkid/versioninfo/v2"
 
 	"github.com/dynoinc/gh-go/internal/config"
 	"github.com/dynoinc/gh-go/internal/frontend"
@@ -21,8 +20,18 @@ import (
 func main() {
 	slog.SetDefault(slog.New(traceHandler{slog.NewJSONHandler(os.Stdout, nil)}))
 
-	versioninfo.AddFlag(flag.CommandLine)
+	version := flag.Bool("version", false, "print version information and exit")
+	flag.BoolVar(version, "v", false, "alias for -version")
 	flag.Parse()
+
+	if *version {
+		if info, ok := debug.ReadBuildInfo(); ok {
+			fmt.Println(info.Main.Version)
+		} else {
+			fmt.Println("(devel)")
+		}
+		return
+	}
 
 	if err := run(); err != nil {
 		slog.Error("frontend failed", "error", err)

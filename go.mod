@@ -3,7 +3,6 @@ module github.com/dynoinc/gh-go
 go 1.27.5
 
 require (
-	github.com/earthboundkid/versioninfo/v2 v2.24.1
 	github.com/grpc-ecosystem/go-grpc-middleware/v2 v2.3.3
 	github.com/kelseyhightower/envconfig v1.4.0
 	github.com/stretchr/testify v1.12.1
