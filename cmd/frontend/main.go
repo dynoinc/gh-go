@@ -19,6 +19,8 @@ import (
 )
 
 func main() {
+	slog.SetDefault(slog.New(traceHandler{slog.NewJSONHandler(os.Stdout, nil)}))
+
 	versioninfo.AddFlag(flag.CommandLine)
 	flag.Parse()
 

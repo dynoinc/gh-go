@@ -6,8 +6,8 @@ import (
 	"time"
 
 	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/logging"
-	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/recovery"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/health"
 	"google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/reflection"
@@ -55,16 +55,12 @@ func (s *Server) Shutdown(drainTimeout time.Duration) {
 
 // NewServer creates a gRPC server with health checks, reflection and instrumentation.
 func NewServer(backend sqlbackend.Backend) *Server {
-	// Create gRPC server with middleware chain
+	logger := logging.LoggerFunc(logRPC)
+	events := logging.WithLogOnEvents(logging.FinishCall)
+
 	server := grpc.NewServer(
-		grpc.ChainUnaryInterceptor(
-			recovery.UnaryServerInterceptor(),
-			logging.UnaryServerInterceptor(
-				logging.LoggerFunc(func(ctx context.Context, lvl logging.Level, msg string, fields ...any) {
-					slog.Log(ctx, slog.Level(lvl), msg, fields...)
-				}),
-			),
-		),
+		grpc.UnaryInterceptor(logging.UnaryServerInterceptor(logger, events)),
+		grpc.StreamInterceptor(logging.StreamServerInterceptor(logger, events)),
 		grpc.StatsHandler(otelgrpc.NewServerHandler()),
 	)
 
@@ -80,4 +76,16 @@ func NewServer(backend sqlbackend.Backend) *Server {
 	reflection.Register(server)
 
 	return &Server{Server: server, health: healthServer}
+}
+
+func logRPC(ctx context.Context, level logging.Level, msg string, fields ...any) {
+	if method, _ := grpc.Method(ctx); method == grpc_health_v1.Health_Check_FullMethodName {
+		for it := logging.Fields(fields).Iterator(); it.Next(); {
+			if key, value := it.At(); key == "grpc.code" && value == codes.OK.String() {
+				return
+			}
+		}
+	}
+
+	slog.Log(ctx, slog.Level(level), msg, fields...)
 }
