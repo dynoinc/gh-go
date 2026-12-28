@@ -42,9 +42,7 @@ func setupTestServer(t *testing.T, backend sqlbackend.Backend) (*client.Client, 
 	// Create in-memory gRPC server using bufconn
 	lis := bufconn.Listen(1024 * 1024)
 
-	// Create server with noop telemetry to avoid OTLP connection timeouts
-	s, otelCleanup, err := frontend.NewServer(t.Context(), backend, frontend.WithNoopTelemetry())
-	require.NoError(t, err)
+	s := frontend.NewServer(backend)
 
 	// Start server in background
 	go func() {
@@ -66,7 +64,6 @@ func setupTestServer(t *testing.T, backend sqlbackend.Backend) (*client.Client, 
 	cleanup := func() {
 		c.Close()
 		s.Stop()
-		otelCleanup()
 	}
 
 	return c, cleanup

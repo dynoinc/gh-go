@@ -15,6 +15,7 @@ import (
 	"github.com/dynoinc/gh-go/internal/config"
 	"github.com/dynoinc/gh-go/internal/frontend"
 	"github.com/dynoinc/gh-go/internal/sqlbackend"
+	"github.com/dynoinc/gh-go/internal/telemetry"
 )
 
 func main() {
@@ -42,11 +43,13 @@ func run() error {
 	}
 	defer cleanupBackend()
 
-	server, cleanupServer, err := frontend.NewServer(ctx, backend)
+	cleanupTelemetry, err := telemetry.Init(ctx)
 	if err != nil {
-		return fmt.Errorf("create server: %w", err)
+		return fmt.Errorf("initialize telemetry: %w", err)
 	}
-	defer cleanupServer()
+	defer cleanupTelemetry()
+
+	server := frontend.NewServer(backend)
 
 	lis, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.Port))
 	if err != nil {

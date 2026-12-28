@@ -2,7 +2,6 @@ package frontend
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"time"
 
@@ -14,37 +13,12 @@ import (
 	"google.golang.org/grpc/reflection"
 
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc"
-	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
-	"go.opentelemetry.io/otel/propagation"
-	"go.opentelemetry.io/otel/sdk/metric"
-	"go.opentelemetry.io/otel/sdk/resource"
-	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 
 	"github.com/dynoinc/gh-go/internal/sqlbackend"
 	frontendpb "github.com/dynoinc/gh-go/proto/frontend/v1"
 )
 
-const (
-	lameDuckDuration         = 15 * time.Second
-	telemetryShutdownTimeout = 3 * time.Second
-)
-
-// ServerOption configures the server.
-type ServerOption func(*serverConfig)
-
-type serverConfig struct {
-	noopTelemetry bool
-}
-
-// WithNoopTelemetry disables OTLP exporters and uses noop telemetry providers.
-// This is useful for testing to avoid connection timeouts.
-func WithNoopTelemetry() ServerOption {
-	return func(c *serverConfig) {
-		c.noopTelemetry = true
-	}
-}
+const lameDuckDuration = 15 * time.Second
 
 type Server struct {
 	*grpc.Server
@@ -79,24 +53,8 @@ func (s *Server) Shutdown(drainTimeout time.Duration) {
 	<-stopped
 }
 
-// NewServer creates a new gRPC server with health checks, reflection, and OpenTelemetry instrumentation.
-// The returned cleanup function must be called during shutdown to flush telemetry exporters.
-func NewServer(ctx context.Context, backend sqlbackend.Backend, opts ...ServerOption) (*Server, func(), error) {
-	cfg := &serverConfig{}
-	for _, opt := range opts {
-		opt(cfg)
-	}
-
-	cleanup := func() {}
-
-	if !cfg.noopTelemetry {
-		cleanupFn, err := setupOTLP(ctx)
-		if err != nil {
-			return nil, nil, err
-		}
-		cleanup = cleanupFn
-	}
-
+// NewServer creates a gRPC server with health checks, reflection and instrumentation.
+func NewServer(backend sqlbackend.Backend) *Server {
 	// Create gRPC server with middleware chain
 	server := grpc.NewServer(
 		grpc.ChainUnaryInterceptor(
@@ -121,66 +79,5 @@ func NewServer(ctx context.Context, backend sqlbackend.Backend, opts ...ServerOp
 	// Register reflection service
 	reflection.Register(server)
 
-	return &Server{Server: server, health: healthServer}, cleanup, nil
-}
-
-func setupOTLP(ctx context.Context) (func(), error) {
-	traceExporter, err := otlptracegrpc.New(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create trace exporter: %w", err)
-	}
-
-	metricExporter, err := otlpmetricgrpc.New(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create metric exporter: %w", err)
-	}
-
-	res, err := resource.New(ctx,
-		resource.WithFromEnv(),
-		resource.WithProcessPID(),
-		resource.WithProcessExecutableName(),
-		resource.WithHost(),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create resource: %w", err)
-	}
-
-	tracerProvider := sdktrace.NewTracerProvider(
-		sdktrace.WithBatcher(traceExporter),
-		sdktrace.WithResource(res),
-	)
-	otel.SetTracerProvider(tracerProvider)
-
-	meterProvider := metric.NewMeterProvider(
-		metric.WithReader(metric.NewPeriodicReader(metricExporter)),
-		metric.WithResource(res),
-	)
-	otel.SetMeterProvider(meterProvider)
-
-	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
-		propagation.TraceContext{},
-		propagation.Baggage{},
-	))
-
-	return func() {
-		ctx, cancel := context.WithTimeout(context.Background(), telemetryShutdownTimeout)
-
-		go func() {
-			defer cancel()
-
-			if err := tracerProvider.Shutdown(ctx); err != nil {
-				slog.Error("failed to shut down trace provider", "error", err)
-			}
-
-			if err := meterProvider.Shutdown(ctx); err != nil {
-				slog.Error("failed to shut down metric provider", "error", err)
-			}
-		}()
-
-		<-ctx.Done()
-
-		if ctx.Err() == context.DeadlineExceeded {
-			slog.Warn("telemetry shutdown timed out")
-		}
-	}, nil
+	return &Server{Server: server, health: healthServer}
 }
