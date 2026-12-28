@@ -19,4 +19,8 @@
 
 dist/
 .claude/
-frontend
+
+# Local configuration
+.env
+.env.*
+!.env.example
